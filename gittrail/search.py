@@ -67,16 +67,20 @@ class Searcher:
     def with_graph(self, query: str, **settings) -> dict[str, float]:
         return self.walk(self.keyword(query), **settings)
 
-    def walk(self, scores: dict[str, float], seeds: int = 20, damping: float = 0.5,
-             weight: float = 0.1) -> dict[str, float]:
-        """Any scores plus Personalized PageRank over the call graph from the best of them."""
-        start = {i: v for i, v in sorted(scores.items(), key=lambda x: (-x[1], x[0]))[:seeds] if v > 0}
-        if not start:
-            return scores
-        pr = nx.pagerank(self.graph, alpha=damping, personalization=start, weight="weight")
-        top, top_pr = max(scores.values()), max(pr.values())
-        return {i: (1 - weight) * scores.get(i, 0) / top + weight * p / top_pr
-                for i, p in pr.items() if p > 0 or i in scores}
+    def walk(self, scores: dict[str, float], **settings) -> dict[str, float]:
+        return walk(self.graph, scores, **settings)
+
+
+def walk(graph: nx.DiGraph, scores: dict[str, float], seeds: int = 20, damping: float = 0.5,
+         weight: float = 0.1) -> dict[str, float]:
+    """Any scores plus Personalized PageRank over the call graph from the best of them."""
+    start = {i: v for i, v in sorted(scores.items(), key=lambda x: (-x[1], x[0]))[:seeds] if v > 0}
+    if not start:
+        return scores
+    pr = nx.pagerank(graph, alpha=damping, personalization=start, weight="weight")
+    top, top_pr = max(scores.values()), max(pr.values())
+    return {i: (1 - weight) * scores.get(i, 0) / top + weight * p / top_pr
+            for i, p in pr.items() if p > 0 or i in scores}
 
 
 def fuse(keyword: dict[str, float], meaning: dict[str, float], how: str = "rrf", weight: float = 0.5,
