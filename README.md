@@ -1,55 +1,91 @@
 # Git trail
 
-Paste an issue, find the code that needs changing.
+Describe a bug, find the code behind it.
 
-Git trail is an early-stage project to help people fix bugs in codebases they have never seen. The plan is a website and an MCP server, running entirely on free, open-source models. **There is no website yet.** This repo currently holds the engine's first two parts and a benchmark for them.
+Git trail helps people fix issues in codebases they have never seen. It is an early-stage project: today it is a command-line search for Python repos, with a benchmark behind it. A website, an AI agent and an MCP server are planned, not built. It runs on your own machine with free, open-source models.
 
-- `gittrail/indexer.py` parses Python with tree-sitter into functions, methods and classes, then links them into a call graph. Each link has a confidence, because some Python calls can't be resolved without running the code.
-- `gittrail/search.py` ranks code for a query with BM25 keyword search, optionally adding a Personalized PageRank walk over the call graph.
+```console
+$ python -m gittrail https://github.com/pallets/flask \
+    "The session cookie is not refreshed on each request, so my login keeps expiring" --top 2
+ 1. SecureCookieSessionInterface.save_session  (method)
+    src/flask/sessions.py:337-385
+    calls: JSONProvider.dumps, DefaultJSONProvider.dumps, ... and 9 more
+    called by: Flask.process_response, FlaskClient.session_transaction
+ 2. SessionInterface.should_set_cookie  (method)
+    src/flask/sessions.py:233-247
+    called by: SecureCookieSessionInterface.save_session
+```
 
-## First experiment: does a call graph beat keyword search?
+## How well does it work?
 
-**No, not when added this way.** Results on 449 past changes from Flask and Werkzeug:
+On **300 real GitHub issues** from 12 projects including Django, SymPy and scikit-learn ([SWE-bench Lite](https://www.swebench.com/lite)):
 
-| Query | Search | Right file in top 5 | Right function in top 5 | MRR |
-|---|---|---|---|---|
-| As written | Keyword only | 95.3% | 74.6% | 0.600 |
-| As written | Keyword + call graph | 95.3% | 74.8% | 0.609 |
-| Code names removed | Keyword only | 76.8% | 40.1% | 0.308 |
-| Code names removed | Keyword + call graph | 77.1% | 40.8% | 0.313 |
+| Search | Right file 1st | Right file in top 5 | Right function in top 5 |
+|---|---|---|---|
+| Keyword | 48.3% | 74.3% | 44.8% |
+| Keyword + call graph | 48.3% | 75.0% | 46.2% |
+| Keyword, re-ordered by meaning only | 54.0% | 84.3% | 53.1% |
+| Keyword + meaning | 57.7% | 84.0% | 58.3% |
+| **Keyword + meaning + call graph** (default) | **59.3%** | **84.0%** | **58.3%** |
 
-The gain in top-5 accuracy is within noise. The only gain clearly above noise is a small one in MRR on as-written queries. Full tables with intervals: [results/baseline.md](results/baseline.md).
+The median project snapshot has about 9,200 functions, methods and classes.
 
-**What it means.** When keyword search misses, the answer is usually described in different words, not one call away from a good hit ([results/diagnosis.md](results/diagnosis.md)). So the next step is matching by meaning, with code embeddings, scored on this same benchmark.
+- **Searching by meaning helps a lot.** Added to keyword search, it puts the right function in the top 5 on 44 more issues and loses it on 5 (+13.4 points, 95% interval +9.0 to +17.9).
+- **The call graph does not clearly help ranking.** Its gains here are within noise. It is still used to show how a result connects to the rest of the code.
+- **What limits it now:** for 60 of 290 issues, the right function never makes the first 100 keyword results, so nothing later can recover it.
+
+Full results: [real issues](results/swebench_lite.md), [727 changes mined from git history](results/scores.md), [why keyword search misses](results/diagnosis.md).
 
 ### How it was measured
 
-Each case is a real commit that adds one changelog entry and edits library code. The changelog entry is the query. The functions the commit changed are the answers. The search only sees the code as it was *before* the commit. Settings were chosen on Click and Jinja (278 cases), then frozen and scored on Flask and Werkzeug.
+Settings were chosen only on changes mined from Click and Jinja, neither of which is in SWE-bench Lite. They were then frozen and scored once on the real issues. The search sees the code as it was before the fix. Function scores cover the 290 issues whose fix changed an existing function or class, and count a hit if any changed function is found.
 
 ### Limits
 
-- Changelog entries are not issues. They are written by people who already know the fix, so the as-written scores are likely higher than real issues would give. The "code names removed" rows are a harder approximation.
-- Cases include features and deprecations as well as bugs, and changes touching more than 5 symbols are left out.
-- All four projects come from one organisation, are pure Python and are small (about 42 files in the test snapshots), so top-5 *file* accuracy is an easy target here.
-- A case counts as found if any one of its changed functions is found.
+- SWE-bench Lite only has fixes that touch a single file, so it is easier than an average issue. All projects are Python.
+- Tests, docs and examples are not searched.
+- The embedding model was trained on public code, which may include these projects.
+- Python picks some call targets only at runtime, so the call graph has gaps and some wrong links.
+
+## How it works
+
+1. `indexer.py` parses Python with tree-sitter into functions, methods and classes, and links who calls whom, with a confidence for each link.
+2. `search.py` finds the 100 best keyword matches (BM25, with names like `parseHttpHeader` split into words).
+3. `embed.py` compares them to the issue by meaning, using [CodeRankEmbed](https://huggingface.co/nomic-ai/CodeRankEmbed) on the CPU. Vectors are cached by content, so unchanged code is never processed twice.
+4. The scores are combined, with a small boost for code connected to the best matches.
 
 ## Run it
 
+Needs Python 3.10 or newer and git. The first run downloads a model of about 550 MB.
+
 ```bash
 pip install -r requirements.txt
+python -m gittrail REPO_LINK_OR_FOLDER "what the issue says"
+python -m gittrail REPO_LINK_OR_FOLDER "what the issue says" --fast   # no model
 pytest
+```
 
+<details><summary>Reproduce the benchmarks</summary>
+
+```bash
 mkdir -p ../data
 for r in flask werkzeug jinja click; do git clone https://github.com/pallets/$r ../data/$r; done
-python eval/run.py ../data            # scores, about 2 minutes on 2 cores
-python eval/diagnose.py ../data
-python eval/build_dataset.py ../data eval/cases.jsonl   # optional: re-mine the cases
+python eval/embed_all.py ../data      # about 20 minutes on 2 CPU cores
+python eval/run.py ../data
+
+# Real issues: download the SWE-bench Lite test parquet file from Hugging Face and
+# clone its 12 projects into ../swe, then (about an hour on 2 CPU cores):
+python eval/swebench.py prepare lite.parquet ../swe
+python eval/swebench.py embed
+python eval/swebench.py score
 ```
+</details>
 
 ## Next
 
 - [x] Python indexer and call graph
-- [x] Benchmark and keyword baseline
-- [ ] Code embeddings, fused with keyword search
-- [ ] Real GitHub issues (SWE-bench Lite) as a second benchmark
-- [ ] Function summaries, agent, MCP server, website
+- [x] Keyword search, search by meaning, benchmark on real issues
+- [x] Command-line tool
+- [ ] Get more right answers into the first 100 results
+- [ ] Take an issue link instead of pasted text
+- [ ] Website, MCP server, AI agent, TypeScript

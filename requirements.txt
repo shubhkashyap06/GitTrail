@@ -5,3 +5,4 @@ pytest==9.1.1
 numpy==2.5.3
 torch==2.16.0
 transformers==5.27.1
+pyarrow==27.0.0
