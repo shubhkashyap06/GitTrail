@@ -1,25 +1,32 @@
-"""Compare keyword search with keyword + call graph on mined fixes.
+"""Compare keyword, call-graph and embedding search on mined changes.
 
-  python eval/run.py DATA_DIR            tune on dev, then score test once
+  python eval/embed_all.py DATA_DIR      once, about 20 minutes on 2 CPU cores
+  python eval/run.py DATA_DIR            tune on dev, then score test with those settings
 """
 import json
 import random
 import re
 import sys
-import time
 from concurrent.futures import ProcessPoolExecutor
+from functools import cache
 from itertools import product
 from pathlib import Path
-from statistics import mean, median
+from statistics import mean
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "eval")]
 from build_dataset import load_files  # noqa: E402
 from gittrail.indexer import build_index  # noqa: E402
-from gittrail.search import Searcher, ranked  # noqa: E402
+from gittrail.embed import Embedder  # noqa: E402
+from gittrail.search import Searcher, fuse, ranked  # noqa: E402
 
-GRID = [dict(seeds=s, damping=d, weight=w)
-        for s, d, w in product((10, 20, 40), (0.3, 0.5, 0.85), (0.1, 0.2, 0.3, 0.5, 0.7))]
+WALKS = [dict(seeds=n, damping=d, weight=w)
+         for n, d, w in product((10, 20, 40), (0.3, 0.5, 0.85), (0.1, 0.2, 0.3, 0.5, 0.7))]
+FUSIONS = [dict(how="rrf", k=k, weight=w) for k, w in product((5, 20, 60), (0.3, 0.5, 0.7))] + [
+    dict(how="sum", weight=w) for w in (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8)]
+METHODS = {"keyword": "Keyword", "graph": "Keyword + call graph", "meaning": "Meaning (embeddings)",
+           "hybrid": "Keyword + meaning", "all": "Keyword + meaning + call graph"}
+CACHE = ROOT / ".cache/coderankembed.npz"
 METRICS = ["file@1", "file@5", "func@5", "func@10", "mrr"]
 
 
@@ -39,21 +46,30 @@ def score(order, answers):
             "mrr": 1 / rank if rank else 0.0}
 
 
+@cache
+def embedder():
+    return Embedder(CACHE)
+
+
 def run_case(args):
-    data, case, configs = args
-    files = load_files(Path(data) / case["repo"], case["commit"] + "^", case["package"])
-    t = time.perf_counter()
-    index = build_index(files)
-    s = Searcher(index)
-    index_s = time.perf_counter() - t
-    out = {"repo": case["repo"], "commit": case["commit"], "symbols": len(index.symbols),
-           "files": len(files), "edges": len(index.edges), "index_s": index_s, "scores": {}}
+    """Score one case. `chosen` maps a method to its settings; without it, try the whole grid."""
+    data, case, stage, chosen = args
+    s = Searcher(build_index(load_files(Path(data) / case["repo"], case["commit"] + "^", case["package"])))
+    out = {"repo": case["repo"], "commit": case["commit"], "scores": {}}
     for v, q in variants(case["query"]).items():
-        out["scores"][v] = {"keyword": score(ranked(s.keyword(q)), case["answers"])}
-        t = time.perf_counter()
-        for n, c in enumerate(configs):
-            out["scores"][v][n] = score(ranked(s.with_graph(q, **c)), case["answers"])
-        out["query_s"] = (time.perf_counter() - t) / len(configs)
+        kw, mean_ = s.keyword(q), embedder().similarity(q, s.index.symbols)
+        r = {}
+        if stage == "first":
+            r |= {("graph", n): s.walk(kw, **c) for n, c in enumerate(WALKS)}
+            r |= {("hybrid", n): fuse(kw, mean_, **c) for n, c in enumerate(FUSIONS)}
+        elif stage == "second":
+            hybrid = fuse(kw, mean_, **chosen["hybrid"])
+            r |= {("all", n): s.walk(hybrid, **c) for n, c in enumerate(WALKS)}
+        else:
+            hybrid = fuse(kw, mean_, **chosen["hybrid"])
+            r = {"keyword": kw, "graph": s.walk(kw, **chosen["graph"]), "meaning": mean_,
+                 "hybrid": hybrid, "all": s.walk(hybrid, **chosen["all"])}
+        out["scores"][v] = {m: score(ranked(x), case["answers"]) for m, x in r.items()}
     return out
 
 
@@ -67,40 +83,49 @@ def interval(diffs, n=10000):
     return m[int(n * .025)], m[int(n * .975)]
 
 
-def table(rows, v, method):
+def table(rows, v):
     lines = ["| Search | " + " | ".join(METRICS) + " |", "|---|" + "---|" * len(METRICS)]
-    for name, m in (("Keyword only", "keyword"), ("Keyword + call graph", method)):
+    for m, name in METHODS.items():
         lines.append(f"| {name} | " + " | ".join(
             f"{avg(rows, v, m, k):.3f}" if k == "mrr" else f"{avg(rows, v, m, k):.1%}" for k in METRICS) + " |")
     return "\n".join(lines)
 
 
+def compare(rows, v, new, old):
+    lines = [f"\n{METHODS[new]} against {METHODS[old]}:\n"]
+    for k in ("file@5", "func@5", "mrr"):
+        d = [r["scores"][v][new][k] - r["scores"][v][old][k] for r in rows]
+        lo, hi = interval(d)
+        lines.append(f"- {k}: {mean(d):+.3f} (95% interval {lo:+.3f} to {hi:+.3f}); "
+                     f"better on {sum(x > 0 for x in d)}, worse on {sum(x < 0 for x in d)}")
+    return lines
+
+
 def main(data):
     cases = [json.loads(l) for l in (ROOT / "eval/cases.jsonl").read_text().splitlines()]
-    with ProcessPoolExecutor() as ex:
-        go = lambda split, cfg: list(ex.map(run_case, [(data, c, cfg) for c in cases if c["split"] == split]))
-        dev = go("dev", GRID)
-        best = max(range(len(GRID)), key=lambda n: mean(avg(dev, v, n, "mrr") for v in ("as written", "plain")))
-        test = go("test", [GRID[best]])
-    out = [f"Settings chosen on dev: `{GRID[best]}`\n"]
-    for split, rows, m in (("dev", dev, best), ("test", test, 0)):
-        repos = ", ".join(sorted({r["repo"] for r in rows}))
-        out.append(f"## {split} ({len(rows)} fixes from {repos})\n")
+    with ProcessPoolExecutor(2) as ex:
+        def go(split, stage, chosen=None):
+            return list(ex.map(run_case, [(data, c, stage, chosen) for c in cases if c["split"] == split],
+                               chunksize=4))
+
+        def best(rows, method, grid):  # highest MRR on dev, averaged over both query styles
+            return grid[max(range(len(grid)), key=lambda n: mean(
+                avg(rows, v, (method, n), "mrr") for v in ("as written", "plain")))]
+
+        first = go("dev", "first")
+        chosen = {"graph": best(first, "graph", WALKS), "hybrid": best(first, "hybrid", FUSIONS)}
+        chosen["all"] = best(go("dev", "second", chosen), "all", WALKS)
+        dev, test = go("dev", "final", chosen), go("test", "final", chosen)
+    out = ["Settings chosen on dev:\n"] + [f"- {METHODS[m]}: `{c}`" for m, c in chosen.items()] + [""]
+    for split, rows in (("dev", dev), ("test", test)):
+        out.append(f"## {split} ({len(rows)} changes from {', '.join(sorted({r['repo'] for r in rows}))})\n")
         for v in ("as written", "plain"):
-            out += [f"**Query {v}**\n", table(rows, v, m), ""]
-            for k in ("func@5", "func@10", "mrr"):
-                d = [r["scores"][v][m][k] - r["scores"][v]["keyword"][k] for r in rows]
-                lo, hi = interval(d)
-                out.append(f"- {k}: graph {mean(d):+.3f} (95% interval {lo:+.3f} to {hi:+.3f}); "
-                           f"better on {sum(x > 0 for x in d)}, worse on {sum(x < 0 for x in d)}")
+            out += [f"### Query {v}\n", table(rows, v)]
+            for new, old in (("graph", "keyword"), ("hybrid", "keyword"), ("hybrid", "meaning"), ("all", "hybrid")):
+                out += compare(rows, v, new, old)
             out.append("")
-    out.append(f"Per test snapshot (median): {median(r['files'] for r in test):.0f} files, "
-               f"{median(r['symbols'] for r in test):.0f} symbols, {median(r['edges'] for r in test):.0f} edges, "
-               f"{median(r['index_s'] for r in test):.2f} s to index, "
-               f"{median(r['query_s'] for r in test) * 1000:.0f} ms per graph query.")
-    (ROOT / "results/baseline.md").write_text("\n".join(out) + "\n")
-    (ROOT / "results/test_cases.json").write_text(json.dumps(
-        [{k: r[k] for k in ("repo", "commit")} | {"scores": r["scores"]} for r in test], indent=1))
+    (ROOT / "results/scores.md").write_text("\n".join(out))
+    (ROOT / "results/test_cases.json").write_text(json.dumps(test, indent=1))
     print("\n".join(out))
 
 
