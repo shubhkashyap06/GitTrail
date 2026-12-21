@@ -37,7 +37,9 @@ class Embedder:
     def _encode(self, texts: list[str]) -> np.ndarray:
         import torch
         from transformers import AutoModel, AutoTokenizer
+        from transformers.utils import logging
 
+        logging.disable_progress_bar()
         if self._model is None:
             self._tok = AutoTokenizer.from_pretrained(MODEL, revision=REVISION)
             self._model = AutoModel.from_pretrained(MODEL, revision=REVISION, dtype=torch.bfloat16).eval()

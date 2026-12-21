@@ -1,6 +1,8 @@
 import numpy as np
+import pytest
 
 from gittrail.embed import Embedder
+from gittrail.find import find, get_repo
 from gittrail.indexer import build_index
 from gittrail.search import Searcher, fuse, ranked, tokenize
 
@@ -85,3 +87,16 @@ def test_vectors_are_cached_and_not_recomputed(tmp_path, monkeypatch):
     again = Embedder(tmp_path / "v.npz")
     again.add(["one", "two"])
     assert calls == [2] and len(again.vectors) == 2
+
+
+def test_find_reports_location_and_neighbours():
+    hit = find(FILES, "helper is broken")[0]
+    assert (hit.symbol.path, hit.symbol.start) == ("b.py", 1)
+    assert hit.calls == ["cookie_parser"] and hit.called_by == ["Child.run"]
+
+
+@pytest.mark.parametrize("bad", ["https://evil.com/a/b", "https://github.com/a", "https://github.com/a/../b",
+                                 "https://github.com/a/b --upload-pack=x", "no/such/folder"])
+def test_only_real_repo_links_are_cloned(bad, tmp_path):
+    with pytest.raises(ValueError):
+        get_repo(bad, tmp_path)
