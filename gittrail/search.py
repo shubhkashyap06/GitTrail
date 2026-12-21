@@ -1,4 +1,4 @@
-"""Rank symbols for an issue: BM25 keyword search, optionally followed by a graph walk."""
+"""Rank symbols for an issue: BM25 keyword search, fusion with embeddings, and a call-graph walk."""
 from __future__ import annotations
 
 import math
@@ -64,17 +64,37 @@ class Searcher:
                     f + self.k1 * (1 - self.b + self.b * self.len[i] / self.avg))
         return dict(scores)
 
-    def with_graph(self, query: str, seeds: int = 20, damping: float = 0.5,
-                   weight: float = 0.3) -> dict[str, float]:
-        """Keyword score plus Personalized PageRank from the best keyword hits."""
-        kw = self.keyword(query)
-        if not kw:
-            return kw
-        start = dict(sorted(kw.items(), key=lambda x: (-x[1], x[0]))[:seeds])
+    def with_graph(self, query: str, **settings) -> dict[str, float]:
+        return self.walk(self.keyword(query), **settings)
+
+    def walk(self, scores: dict[str, float], seeds: int = 20, damping: float = 0.5,
+             weight: float = 0.1) -> dict[str, float]:
+        """Any scores plus Personalized PageRank over the call graph from the best of them."""
+        start = {i: v for i, v in sorted(scores.items(), key=lambda x: (-x[1], x[0]))[:seeds] if v > 0}
+        if not start:
+            return scores
         pr = nx.pagerank(self.graph, alpha=damping, personalization=start, weight="weight")
-        top_kw, top_pr = max(kw.values()), max(pr.values())
-        return {i: (1 - weight) * kw.get(i, 0) / top_kw + weight * p / top_pr
-                for i, p in pr.items() if p > 0 or i in kw}
+        top, top_pr = max(scores.values()), max(pr.values())
+        return {i: (1 - weight) * scores.get(i, 0) / top + weight * p / top_pr
+                for i, p in pr.items() if p > 0 or i in scores}
+
+
+def fuse(keyword: dict[str, float], meaning: dict[str, float], how: str = "rrf", weight: float = 0.5,
+         k: int = 60) -> dict[str, float]:
+    """Combine keyword and embedding scores. `weight` is the share given to meaning.
+
+    rrf: reciprocal rank fusion, uses positions only.  sum: adds the scores after scaling each to 0-1.
+    """
+    if how == "rrf":
+        out = defaultdict(float)
+        for share, scores in ((1 - weight, keyword), (weight, meaning)):
+            for n, i in enumerate(ranked(scores), 1):
+                out[i] += share / (k + n)
+        return dict(out)
+    top = max(keyword.values(), default=0) or 1
+    lo, hi = min(meaning.values()), max(meaning.values())
+    return {i: (1 - weight) * keyword.get(i, 0) / top + weight * (m - lo) / ((hi - lo) or 1)
+            for i, m in meaning.items()}
 
 
 def ranked(scores: dict[str, float]) -> list[str]:
