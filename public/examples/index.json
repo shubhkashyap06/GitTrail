@@ -31,8 +31,8 @@
  ],
  "accuracy": {
   "issues": 300,
+  "functions": 290,
   "func5": 58,
-  "file5": 84,
-  "functions": 290
+  "file5": 84
  }
 }

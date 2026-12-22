@@ -177,7 +177,7 @@ if __name__ == "__main__":
             r = pickle.loads(p.read_bytes())
             texts += [QUERY_PREFIX + r["query"], *r["shortlist"].values()]
         print(len(texts), "texts,", len(set(texts)), "distinct", flush=True)
-        Embedder(CACHE).add(texts, log=True)
+        Embedder(CACHE).add(texts, lambda n, of: n % 1000 or print(n, "of", of, flush=True))
     else:
         with ProcessPoolExecutor(2) as ex:
             rows = list(ex.map(score_one, sorted(map(str, WORK.glob("*.pkl")))))
