@@ -1,10 +1,14 @@
+import io
+import tarfile
+
 import numpy as np
 import pytest
 
 from gittrail.embed import Embedder
-from gittrail.find import find, get_repo
+from gittrail.find import Codebase, rank, report
 from gittrail.indexer import build_index
 from gittrail.search import Searcher, fuse, ranked, tokenize
+from gittrail.source import SourceError, parse_link, read_archive
 
 FILES = {
     "a.py": b"""from b import helper as h
@@ -78,25 +82,76 @@ def test_fusion_lets_meaning_rescue_a_keyword_miss():
 def test_vectors_are_cached_and_not_recomputed(tmp_path, monkeypatch):
     calls = []
 
-    def fake(self, texts):
-        calls.append(len(texts))
-        return np.eye(3, dtype=np.float32)[: len(texts)]
+    def fake(self, text):
+        calls.append(text)
+        return np.ones(3, dtype=np.float32)
 
     monkeypatch.setattr(Embedder, "_encode", fake)
     Embedder(tmp_path / "v.npz").add(["one", "two"])
     again = Embedder(tmp_path / "v.npz")
     again.add(["one", "two"])
-    assert calls == [2] and len(again.vectors) == 2
+    assert calls == ["one", "two"] and len(again.vectors) == 2
 
 
-def test_find_reports_location_and_neighbours():
-    hit = find(FILES, "helper is broken")[0]
-    assert (hit.symbol.path, hit.symbol.start) == ("b.py", 1)
-    assert hit.calls == ["cookie_parser"] and hit.called_by == ["Child.run"]
+def test_report_has_location_words_and_links():
+    code = Codebase.read(FILES)
+    r = report(code, "helper is broken", rank(code, "helper is broken"))
+    top = r["nodes"][r["hits"][0]]
+    assert (top["path"], top["start"], top["end"]) == ("b.py", 1, 2)
+    assert top["code"] == "def helper():\n    return cookie_parser()"
+    assert top["words"] == ["helper"] and (top["calls"], top["called_by"]) == (1, 1)
+    assert {"from": "b.py::helper", "to": "b.py::cookie_parser", "sure": True} in r["edges"]
 
 
-@pytest.mark.parametrize("bad", ["https://evil.com/a/b", "https://github.com/a", "https://github.com/a/../b",
-                                 "https://github.com/a/b --upload-pack=x", "no/such/folder"])
-def test_only_real_repo_links_are_cloned(bad, tmp_path):
-    with pytest.raises(ValueError):
-        get_repo(bad, tmp_path)
+def test_pagerank_sums_to_one_and_stays_near_the_start():
+    g = Searcher(build_index(FILES)).graph
+    pr = dict(zip(g.ids, g.pagerank({"b.py::helper": 1.0}, 0.5)))
+    assert abs(sum(pr.values()) - 1) < 1e-4
+    assert max(pr, key=pr.get) == "b.py::helper"
+    assert pr["b.py::cookie_parser"] > pr["a.py::Base"]
+
+
+@pytest.mark.parametrize("link, repo, number", [
+    ("https://github.com/pallets/flask/issues/5004", "pallets/flask", 5004),
+    ("github.com/pallets/flask/pull/12/files", "pallets/flask", 12),
+    ("https://www.github.com/pallets/flask.git", "pallets/flask", None),
+    ("https://github.com/pallets/flask/tree/main/src", "pallets/flask", None),
+    ("https://gitlab.com/group/sub/project/-/issues/7", "group/sub/project", 7),
+    ("https://gitlab.com/gitlab-org/cli", "gitlab-org/cli", None),
+])
+def test_links(link, repo, number):
+    r, n = parse_link(link)
+    assert (r.path, n) == (repo, number)
+
+
+@pytest.mark.parametrize("bad", [
+    "", "https://evil.com/a/b", "https://github.com/a", "https://github.com/a/../b", "file:///etc/passwd",
+    "https://github.com/a/b --upload-pack=x", "https://github.com/-x/b", "https://github.com@evil.com/a/b",
+    "https://gitlab.com/a/b/-/issues/1/../../../x"])
+def test_other_links_are_refused(bad):
+    with pytest.raises(SourceError):
+        parse_link(bad)
+
+
+def archive(files, comment="a" * 40):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": comment}) as t:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+        link = tarfile.TarInfo("r/link.py")
+        link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
+        t.addfile(link)
+    return io.BytesIO(out.getvalue())
+
+
+def test_archive_keeps_only_library_python():
+    src = read_archive(archive({"r/pkg/a.py": b"x", "r/tests/test_a.py": b"x", "r/README.md": b"x"}))
+    assert src.files == {"pkg/a.py": b"x"} and src.commit == "a" * 40
+
+
+def test_archive_size_limit(monkeypatch):
+    monkeypatch.setattr("gittrail.source.MAX_SOURCE", 5)
+    with pytest.raises(SourceError, match="too big"):
+        read_archive(archive({"r/a.py": b"123", "r/b.py": b"456"}))
