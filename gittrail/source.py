@@ -141,15 +141,30 @@ def _clone(repo: Repo, why: Exception) -> Source:
     return read_archive(io.BytesIO(tar))
 
 
+def python_paths(root: Path) -> list[Path]:
+    """Python files worth searching. In a git repo, only what git doesn't ignore."""
+    try:  # fsmonitor is off because a repo's own settings could make it run a program
+        out = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(root), "ls-files", "-coz",
+                              "--exclude-standard", "--", "*.py"], capture_output=True, check=True, timeout=30).stdout
+        paths = [root / os.fsdecode(p) for p in out.split(b"\0") if p]
+    except (OSError, subprocess.SubprocessError):
+        paths = []
+        for folder, subfolders, names in os.walk(root):
+            here = Path(folder)
+            subfolders[:] = [d for d in subfolders if not SKIP.search(f"{d}/")]
+            paths += [here / n for n in names if n.endswith(".py")]
+    return sorted(p for p in paths if wanted(p.relative_to(root).as_posix())
+                  and p.is_file() and not p.is_symlink() and p.stat().st_size <= MAX_FILE)
+
+
 def read_folder(root: str | Path) -> Source:
     root = Path(root)
     if not root.is_dir():
         raise SourceError(f"No such folder: {root}")
     files, total = {}, 0
-    for p in root.rglob("*.py"):
+    for p in python_paths(root):
         rel = p.relative_to(root).as_posix()
-        if wanted(rel) and p.is_file() and not p.is_symlink() and p.stat().st_size <= MAX_FILE:
-            files[rel] = p.read_bytes()
-            total += len(files[rel])
-            _check(total)
+        files[rel] = p.read_bytes()
+        total += len(files[rel])
+        _check(total)
     return Source(files, "")

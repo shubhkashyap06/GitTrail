@@ -1,4 +1,4 @@
--r requirements.txt
+-r requirements-mcp.txt
 httpx==0.29.0
 networkx==3.7
 pyarrow==27.0.0

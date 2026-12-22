@@ -26,6 +26,23 @@ $ python -m gittrail https://github.com/pallets/flask \
 
 You can also give it an issue link on its own, or a folder. Add `--fast` to skip the model. The first run downloads the model (139 MB).
 
+**Inside an AI coding assistant**, so it reads the right functions and not whole files. Set it up once:
+
+```bash
+git clone https://github.com/shubhkashyap06/GitTrail
+cd GitTrail
+python -m venv .venv
+.venv/bin/pip install -r requirements-mcp.txt        # Windows: .venv\Scripts\pip
+```
+
+Then, in the Python project you want to work on, with the full path to where you cloned it:
+
+```bash
+claude mcp add gittrail -- /path/to/GitTrail/.venv/bin/python /path/to/GitTrail/mcp_server.py
+```
+
+Cursor and other MCP clients take the same command and argument in their settings. It adds three read-only tools: `find_code` ranks functions for an issue, `read_code` shows one function, and `connections` lists what calls it and what it calls. It only reads Python files inside the folder it is started in, plus public repos you name by link.
+
 ## How well does it work?
 
 On **300 real GitHub issues** from 12 projects including Django, SymPy and scikit-learn ([SWE-bench Lite](https://www.swebench.com/lite)):
@@ -44,6 +61,18 @@ On **300 real GitHub issues** from 12 projects including Django, SymPy and sciki
 - **What limits it now:** for 60 of 290 issues, the right function never makes the first 100 keyword results, so nothing later can recover it.
 
 Full results: [real issues](results/swebench_lite.md), [727 changes mined from git history](results/scores.md) (measured with the full-size model), [why keyword search misses](results/diagnosis.md).
+
+### What an assistant has to read
+
+Median over the same 300 issues, in estimated tokens (characters / 4):
+
+| | Tokens |
+|---|---|
+| Whole files holding the top 5 results | 23,900 |
+| `find_code`, then `read_code` on the top 5 | 2,400 |
+| `find_code`, then `read_code` on the top 3 | 1,500 |
+
+This is the size of the answers, **not a measured saving**. Assistants already read parts of files, and they have to keep looking when the right function isn't found. Measuring real savings needs an agent fixing the same bugs with and without these tools, which hasn't been done yet. [Details](results/tokens.md).
 
 ### How it was measured
 
@@ -89,6 +118,7 @@ python eval/swebench.py prepare lite.parquet ../swe
 python eval/swebench.py embed
 python eval/swebench.py score
 python eval/build_examples.py lite.parquet ../swe   # the solved bugs on the front page
+python eval/tokens.py lite.parquet ../swe
 ```
 
 For the changes mined from git history:
@@ -106,7 +136,8 @@ python eval/run.py ../data
 - [x] Search by keyword and meaning, tested on real issues
 - [x] Website with a call map, GitHub and GitLab issue links
 - [ ] Get more right answers into the first 100 results
-- [ ] MCP server, so coding assistants can use the search
+- [x] MCP server, so coding assistants can use the search
+- [ ] Measure an agent's real token use and fix rate with and without it
 - [ ] An AI agent that checks the results, kept only if it beats the scores above
 - [ ] TypeScript
 
