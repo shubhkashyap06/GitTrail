@@ -1,0 +1,38 @@
+{
+ "examples": [
+  {
+   "id": "django-14017",
+   "title": "Q(...) & Exists(...) raises a TypeError",
+   "repo": "django/django",
+   "symbols": 9321,
+   "rank": 1
+  },
+  {
+   "id": "requests-2674",
+   "title": "urllib3 exceptions passing through requests API",
+   "repo": "psf/requests",
+   "symbols": 233,
+   "rank": 2
+  },
+  {
+   "id": "scikit-learn-13779",
+   "title": "Voting estimator will fail at fit if weights are passed and an estimator is None",
+   "repo": "scikit-learn/scikit-learn",
+   "symbols": 2991,
+   "rank": 4
+  },
+  {
+   "id": "matplotlib-25332",
+   "title": "[Bug]: Unable to pickle figure with aligned labels",
+   "repo": "matplotlib/matplotlib",
+   "symbols": 6798,
+   "rank": null
+  }
+ ],
+ "accuracy": {
+  "issues": 300,
+  "func5": 58,
+  "file5": 84,
+  "functions": 290
+ }
+}

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://gitlab.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Git trail: find the code behind an issue</title>
+<meta name="description" content="Paste a GitHub or GitLab issue. Git trail reads the repo and ranks the functions most likely behind it.">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script src="/vendor/dagre.min.js" defer></script>
+<script src="/app.js" type="module"></script>
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="/" data-go="/"><svg viewBox="0 0 20 24" aria-hidden="true"><path fill="#fff" d="M0 0h20v24H0z"/><path fill="#c2186b" d="M0 8h20v8H0z"/></svg>Git trail</a>
+  <a href="https://github.com/shubhkashyap06/GitTrail">Source code</a>
+</header>
+
+<main id="home" hidden>
+  <section class="sign">
+    <div class="ask">
+      <h1>Paste an issue. See where to start.</h1>
+      <p>Git trail reads the whole repo and ranks the functions most likely behind the problem. Free, for Python projects on GitHub and GitLab.</p>
+      <form id="form" novalidate>
+        <label for="link">Issue or repo link</label>
+        <input id="link" name="link" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://github.com/owner/repo/issues/123">
+        <div id="more" hidden>
+          <label for="text">What's going wrong?</label>
+          <textarea id="text" rows="5" maxlength="20000" placeholder="My login keeps expiring because the session cookie isn't refreshed"></textarea>
+        </div>
+        <p id="problem" class="problem" role="alert"></p>
+        <button>Find the code</button>
+      </form>
+    </div>
+    <figure class="preview">
+      <div id="preview-map" class="map"></div>
+      <figcaption id="preview-caption"></figcaption>
+    </figure>
+  </section>
+  <section class="plain">
+    <h2>Walk through a solved bug</h2>
+    <p>These are real issues that have since been fixed, so you can see whether Git trail found the right place.</p>
+    <ul id="examples" class="examples"></ul>
+  </section>
+  <section class="plain">
+    <h2>How often is it right?</h2>
+    <p id="accuracy"></p>
+  </section>
+</main>
+
+<main id="result" hidden>
+  <div class="about">
+    <h1 id="title"></h1>
+    <p id="where"></p>
+    <details id="said"><summary>What the issue says</summary><pre id="issue-text"></pre></details>
+    <p id="note" class="note" hidden></p>
+  </div>
+  <ol id="steps" class="steps" aria-live="polite" hidden></ol>
+  <div id="failed" class="failed" hidden><p id="failed-text"></p><a href="/" data-go="/" class="button">Start again</a></div>
+  <div id="found" class="found" hidden>
+    <section class="list"><h2>Look here first</h2><ol id="hits"></ol></section>
+    <section class="mapped">
+      <div class="map-head"><h2>How they connect</h2>
+        <div class="zoom"><button type="button" id="out" aria-label="Zoom out">−</button><button type="button" id="in" aria-label="Zoom in">+</button></div></div>
+      <div id="map" class="map" tabindex="0" aria-label="Call map. The same links are listed under each function."></div>
+      <p class="key"><span class="k sure"></span>calls <span class="k unsure"></span>probably calls <span class="k pick"></span>links of the function you picked</p>
+    </section>
+    <section id="code" class="code" aria-live="polite"></section>
+  </div>
+</main>
+<noscript><p style="padding:2rem">Git trail needs JavaScript to run.</p></noscript>
+</body>
+</html>
