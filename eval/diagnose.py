@@ -25,11 +25,13 @@ def check(args):
     gold = set(c["answers"])
     if gold & set(order[:10]):
         return None
-    near = {h: set(nx.multi_source_dijkstra_path_length(s.graph, set(order[:5]), cutoff=h, weight=None))
+    g = nx.Graph([(s.graph.ids[a], s.graph.ids[z]) for a, z in zip(s.graph.src, s.graph.dst)])
+    g.add_nodes_from(s.graph.ids)
+    near = {h: set(nx.multi_source_dijkstra_path_length(g, set(order[:5]), cutoff=h, weight=None))
             if order else set() for h in (1, 2)}
     # keyword search allowed to return as many symbols as the map walk did
     return {h: (bool(gold & n), len(n), bool(gold & set(order[:len(n)]))) for h, n in near.items()} | {
-        "isolated": all(s.graph.degree(g) == 0 for g in gold)}
+        "isolated": all(g.degree(x) == 0 for x in gold)}
 
 
 if __name__ == "__main__":

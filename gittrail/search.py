@@ -5,7 +5,7 @@ import math
 import re
 from collections import Counter, defaultdict
 
-import networkx as nx
+import numpy as np
 
 from .indexer import Index
 
@@ -45,13 +45,7 @@ class Searcher:
         for i, c in self.tf.items():
             for t in c:
                 self.postings[t].append(i)
-        g = nx.DiGraph()
-        g.add_nodes_from(index.symbols)
-        for e in index.edges:  # walk both ways: a bug can sit in a caller or a callee
-            for a, z in ((e.src, e.dst), (e.dst, e.src)):
-                w = g.edges[a, z]["weight"] if g.has_edge(a, z) else 0
-                g.add_edge(a, z, weight=max(w, e.confidence))
-        self.graph = g
+        self.graph = Graph(index)
 
     def keyword(self, query: str) -> dict[str, float]:
         n, scores = len(self.tf), defaultdict(float)
@@ -64,6 +58,18 @@ class Searcher:
                     f + self.k1 * (1 - self.b + self.b * self.len[i] / self.avg))
         return dict(scores)
 
+    def matched_words(self, query: str, symbol: str, top: int = 5) -> list[str]:
+        """The query's own words that count most towards this symbol, best first."""
+        n, found = len(self.tf), {}
+        for w in _WORD.findall(query):
+            for t in tokenize(w):
+                f = self.tf[symbol][t]
+                if f:
+                    docs = len(self.postings[t])
+                    worth = math.log(1 + (n - docs + 0.5) / (docs + 0.5)) * f / (f + self.k1)
+                    found[w.lower()] = max(found.get(w.lower(), (0, w)), (worth, w))
+        return [w for _, w in sorted(found.values(), key=lambda x: (-x[0], x[1]))[:top]]
+
     def with_graph(self, query: str, **settings) -> dict[str, float]:
         return self.walk(self.keyword(query), **settings)
 
@@ -71,16 +77,51 @@ class Searcher:
         return walk(self.graph, scores, **settings)
 
 
-def walk(graph: nx.DiGraph, scores: dict[str, float], seeds: int = 20, damping: float = 0.5,
+class Graph:
+    """The call graph as arrays, walkable both ways: a bug can sit in a caller or a callee."""
+
+    def __init__(self, index: Index):
+        self.ids = list(index.symbols)
+        self.at = {i: n for n, i in enumerate(self.ids)}
+        best: dict[tuple[int, int], float] = {}
+        for e in index.edges:
+            a, z = self.at[e.src], self.at[e.dst]
+            for pair in ((a, z), (z, a)):
+                best[pair] = max(best.get(pair, 0), e.confidence)
+        pairs = np.array(list(best), dtype=np.int64).reshape(-1, 2)
+        self.src, self.dst = pairs[:, 0], pairs[:, 1]
+        weight = np.array(list(best.values()))
+        out = np.bincount(self.src, weight, len(self.ids))
+        self.dangling = out == 0
+        self.share = weight / out[self.src]  # each node splits its rank over its links
+
+    def pagerank(self, start: dict[str, float], damping: float, tol: float = 1e-6) -> np.ndarray:
+        """Personalized PageRank: a random walk that keeps jumping back to `start`."""
+        n = len(self.ids)
+        home = np.zeros(n)
+        for i, v in start.items():
+            home[self.at[i]] = v
+        home /= home.sum()
+        rank = np.full(n, 1 / n)
+        for _ in range(100):
+            last = rank
+            rank = damping * (np.bincount(self.dst, last[self.src] * self.share, n)
+                              + last[self.dangling].sum() * home) + (1 - damping) * home
+            if np.abs(rank - last).sum() < n * tol:
+                break
+        return rank
+
+
+def walk(graph: Graph, scores: dict[str, float], seeds: int = 20, damping: float = 0.5,
          weight: float = 0.1) -> dict[str, float]:
     """Any scores plus Personalized PageRank over the call graph from the best of them."""
     start = {i: v for i, v in sorted(scores.items(), key=lambda x: (-x[1], x[0]))[:seeds] if v > 0}
     if not start:
         return scores
-    pr = nx.pagerank(graph, alpha=damping, personalization=start, weight="weight")
-    top, top_pr = max(scores.values()), max(pr.values())
+    pr = graph.pagerank(start, damping).tolist()
+    top, top_pr = max(scores.values()), max(pr)
     return {i: (1 - weight) * scores.get(i, 0) / top + weight * p / top_pr
-            for i, p in pr.items() if p > 0 or i in scores}
+            for i, p in zip(graph.ids, pr) if p > 0 or i in scores}
 
 
 def fuse(keyword: dict[str, float], meaning: dict[str, float], how: str = "rrf", weight: float = 0.5,

@@ -1,8 +1,6 @@
+fastapi==0.168.4
+numpy==2.5.3
+onnxruntime==1.29.0
+tokenizers==0.23.3
 tree-sitter==0.27.0
 tree-sitter-python==0.25.0
-networkx==3.7
-pytest==9.1.1
-numpy==2.5.3
-torch==2.16.0
-transformers==5.27.1
-pyarrow==27.0.0

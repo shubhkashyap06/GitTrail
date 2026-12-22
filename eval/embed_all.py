@@ -28,5 +28,5 @@ if __name__ == "__main__":
     with ProcessPoolExecutor() as ex:
         for t in ex.map(texts, [(sys.argv[1], c) for c in cases], chunksize=8):
             every |= t
-    Embedder(CACHE).add(list(every), log=True)
+    Embedder(CACHE).add(sorted(every), lambda n, of: n % 1000 or print(n, "of", of, flush=True))
     print("done", len(every))
