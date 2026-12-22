@@ -155,3 +155,18 @@ def test_archive_size_limit(monkeypatch):
     monkeypatch.setattr("gittrail.source.MAX_SOURCE", 5)
     with pytest.raises(SourceError, match="too big"):
         read_archive(archive({"r/a.py": b"123", "r/b.py": b"456"}))
+
+
+@pytest.mark.parametrize("doc, about", [
+    ("Send it. Then wait.", "Send it."),
+    ("Build a :class:`Response <requests.Response>` object\n    from it.\n\n    More.", "Build a Response object from it."),
+    ("Remove an `~.axes.Axes` from ``self``, e.g. now.", "Remove an Axes from self, e.g. now."),
+])
+def test_first_docstring_sentence(doc, about):
+    source = f'def f():\n    """{doc}"""\n    return 1\n'.encode()
+    assert build_index({"a.py": source}).symbols["a.py::f"].about == about
+
+
+def test_matched_words_skip_halves_of_contractions():
+    s = Searcher(build_index({"a.py": b"def don():\n    proxy = 1\n"}))
+    assert s.matched_words("proxies don't work, proxy", "a.py::don") == ["proxy"]

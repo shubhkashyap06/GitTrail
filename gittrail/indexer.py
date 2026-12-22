@@ -1,6 +1,7 @@
 """Parse Python source into symbols (functions, methods, classes) and a call graph."""
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -23,6 +24,7 @@ class Symbol:
     end: int
     text: str
     cls: str | None = None
+    about: str = ""  # first sentence of the docstring
     bases: list[str] = field(default_factory=list)
     calls: list[tuple[str, str]] = field(default_factory=list)  # (how, name)
 
@@ -48,6 +50,22 @@ class Index:
 
 def _txt(n: Node | None) -> str:
     return n.text.decode("utf8", "replace") if n else ""
+
+
+def _about(definition: Node) -> str:
+    """The first sentence of a docstring, or nothing."""
+    body = definition.child_by_field_name("body")
+    first = body.named_children[0] if body and body.named_children else None
+    if first and first.type == "expression_statement" and first.named_children:
+        first = first.named_children[0]
+    if not first or first.type != "string":
+        return ""
+    text = "".join(_txt(c) for c in first.children if c.type == "string_content")
+    paragraph = " ".join(text.strip().split("\n\n")[0].split())
+    # Sphinx markup: :class:`~a.b.Name` and :class:`Name <a.b.Name>` both read as Name.
+    paragraph = re.sub(r"(?::[\w:]+:)?`~?([^`<]+?)(?:\s*<[^`]*>)?`+", lambda m: m[1].strip(".").split(".")[-1]
+                       if m[0].startswith((":", "`~")) else m[1], paragraph).replace("`", "")
+    return re.split(r"(?<=[a-z)'\"][.!?])\s(?=[A-Z])", paragraph)[0]
 
 
 def _calls(node: Node) -> list[tuple[str, str]]:
@@ -76,7 +94,7 @@ def parse_file(path: str, source: bytes) -> tuple[list[Symbol], dict[str, str]]:
         name = _txt(d.child_by_field_name("name"))
         qual = f"{cls}.{name}" if cls else name
         s = Symbol(f"{path}::{qual}", path, name, qual, kind,
-                   outer.start_point[0] + 1, outer.end_point[0] + 1, _txt(outer), cls)
+                   outer.start_point[0] + 1, outer.end_point[0] + 1, _txt(outer), cls, _about(d))
         symbols.append(s)
         return s
 

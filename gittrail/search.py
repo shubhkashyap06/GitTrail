@@ -61,7 +61,12 @@ class Searcher:
     def matched_words(self, query: str, symbol: str, top: int = 5) -> list[str]:
         """The query's own words that count most towards this symbol, best first."""
         n, found = len(self.tf), {}
-        for w in _WORD.findall(query):
+        for m in _WORD.finditer(query):
+            w = m[0]
+            if len(w) < 3:
+                continue
+            if query[m.end() : m.end() + 1] in ("'", "’") and query[m.end() + 1 : m.end() + 2].isalpha():
+                continue  # the "don" of "don't"
             for t in tokenize(w):
                 f = self.tf[symbol][t]
                 if f:

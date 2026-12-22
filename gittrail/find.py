@@ -71,7 +71,7 @@ def report(code: Codebase, issue: str, scores: dict[str, float], top: int = 10, 
         s = symbols[i]
         lines = code.files[s.path].decode("utf8", "replace").splitlines()[s.start - 1 : s.end]
         links = by_symbol[i]
-        return {"id": i, "name": s.qualname, "kind": s.kind, "path": s.path, "start": s.start, "end": s.end,
+        return {"id": i, "name": s.qualname, "kind": s.kind, "path": s.path, "about": s.about[:200], "start": s.start, "end": s.end,
                 "code": "\n".join(l[:400] for l in lines[:MAX_CODE_LINES]),
                 "cut": max(0, len(lines) - MAX_CODE_LINES),
                 "words": code.searcher.matched_words(issue, i),

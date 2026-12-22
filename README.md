@@ -63,7 +63,7 @@ Settings were chosen only on changes mined from Click and Jinja, neither of whic
 2. `indexer.py` parses them with tree-sitter into functions, methods and classes, and links who calls whom, with a confidence for each link.
 3. `search.py` finds the 100 best keyword matches (BM25, with names like `parseHttpHeader` split into words).
 4. `embed.py` compares them to the issue by meaning, using [CodeRankEmbed](https://huggingface.co/nomic-ai/CodeRankEmbed) on the CPU.
-5. `find.py` combines the scores, gives a small boost to code connected to the best matches, and picks what the map shows.
+5. `find.py` combines the scores, gives a small boost to code connected to the best matches, and picks what the map can show. The map starts at the issue, groups functions by file, and describes each one with the first sentence of its docstring. No AI writes or guesses any of it.
 6. `web.py` streams progress and the result to the page in `public/`, which is plain JavaScript with no build step.
 
 The visitor's browser reads the issue itself, so GitHub's limit of 60 requests an hour applies per visitor and no API token is needed.
@@ -112,4 +112,4 @@ python eval/run.py ../data
 
 ## Licences
 
-Git trail is MIT licensed. The site ships [Overpass](public/fonts/OFL.txt) (SIL Open Font License) and [dagre](public/vendor/dagre-LICENSE.txt) (MIT). The model is CodeRankEmbed by Nomic AI (MIT), in an [8-bit ONNX version](https://huggingface.co/mrsladoje/CodeRankEmbed-onnx-int8).
+Git trail is MIT licensed. The site ships [Overpass](public/fonts/OFL.txt) (SIL Open Font License) and [elkjs](public/vendor/elk-LICENSE.txt) (EPL 2.0). The model is CodeRankEmbed by Nomic AI (MIT), in an [8-bit ONNX version](https://huggingface.co/mrsladoje/CodeRankEmbed-onnx-int8).

@@ -99,11 +99,8 @@ async function showHome() {
       make("a", { href: "https://github.com/shubhkashyap06/GitTrail/blob/main/results/swebench_lite.md", textContent: "See the full results" }));
     const lead = index.examples[0], d = await example(lead.id);
     const m = new CallMap($("preview-map"), () => go(`/example/${lead.id}`));
-    const near = new Set(d.hits.slice(0, 5));
-    d.edges.forEach((e) => { if (e.from === d.hits[0]) near.add(e.to); if (e.to === d.hits[0]) near.add(e.from); });
-    m.draw(d, { only: [...near] });
-    m.pick(d.hits[0]);
-    $("preview-caption").textContent = `“${lead.title}” in ${lead.repo}. The number is the rank. The blue band marks what the real fix changed.`;
+    m.draw(d, null, { matches: 3, around: 2 }).then(() => m.pick(d.hits[0], false));
+    $("preview-caption").textContent = `“${lead.title}” in ${lead.repo}. Numbers show the ranking.`;
   }
 }
 
@@ -216,9 +213,10 @@ function finish(d) {
     li.dataset.id = i;
     return li;
   }));
-  map = new CallMap($("map"), pick);
-  map.draw(d);
-  pick(d.hits[0], false);
+  map ??= new CallMap($("map"), pick);
+  map.shrink = true;
+  map.onZoom = (z) => { $("level").textContent = `${Math.round(z * 100)}%`; };
+  pick(d.hits[0], false, map.draw(d, null, narrow.matches ? { matches: 3, around: 3 } : {}));
 }
 
 function links(title, ids, total) {
@@ -249,7 +247,7 @@ function codeLines(s) {
   return make("pre", { tabIndex: 0 }, code);
 }
 
-function pick(id, scroll = true) {
+async function pick(id, scroll = true, ready) {
   picked = id;
   const s = data.nodes[id], panel = $("code");
   document.querySelectorAll("#hits > li").forEach((li) => li.firstChild.setAttribute("aria-pressed", li.dataset.id === id));
@@ -260,7 +258,8 @@ function pick(id, scroll = true) {
   panel.replaceChildren(make("h3", { textContent: s.name }), path, links("Called by", from, s.called_by), links("Calls", to, s.calls), codeLines(s));
   if (s.cut) panel.append(make("p", { className: "path open", textContent: `${s.cut} more lines not shown.` }));
   dock();
-  map.pick(id);
+  await ready;
+  if (picked === id && data.nodes[id] === s) map.pick(id, scroll);
   if (scroll && narrow.matches) panel.parentElement.scrollIntoView({ block: "nearest" });
 }
 
@@ -296,6 +295,10 @@ document.addEventListener("click", (e) => {
 });
 $("in").addEventListener("click", () => map.scale(map.zoom * 1.25));
 $("out").addEventListener("click", () => map.scale(map.zoom / 1.25));
+$("fit").addEventListener("click", () => map.fit());
+$("full").addEventListener("click", () => (document.fullscreenElement ? document.exitFullscreen() : $("mapped").requestFullscreen()).catch(() => {}));
+$("full").hidden = !document.fullscreenEnabled;
+document.addEventListener("fullscreenchange", () => { $("full").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen"; map?.fit(); });
 narrow.addEventListener("change", () => { if (data && picked) dock(); });
 addEventListener(demo ? "hashchange" : "popstate", () => go(here(), false));
 route(here());

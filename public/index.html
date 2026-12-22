@@ -9,7 +9,7 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="preload" href="/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
-<script src="/vendor/dagre.min.js" defer></script>
+<script src="/vendor/elk.js" defer></script>
 <script src="/app.js" type="module"></script>
 </head>
 <body>
@@ -60,13 +60,13 @@
   <ol id="steps" class="steps" aria-live="polite" hidden></ol>
   <div id="failed" class="failed" hidden><p id="failed-text"></p><a href="/" data-go="/" class="button">Start again</a></div>
   <div id="found" class="found" hidden>
-    <section class="list"><h2>Look here first</h2><ol id="hits"></ol></section>
-    <section class="mapped">
-      <div class="map-head"><h2>How they connect</h2>
-        <div class="zoom"><button type="button" id="out" aria-label="Zoom out">−</button><button type="button" id="in" aria-label="Zoom in">+</button></div></div>
-      <div id="map" class="map" tabindex="0" aria-label="Call map. The same links are listed under each function."></div>
-      <p class="key"><span class="k sure"></span>calls <span class="k unsure"></span>probably calls <span class="k pick"></span>links of the function you picked</p>
+    <section class="mapped" id="mapped">
+      <div class="map-head"><h2>From the issue to the code</h2>
+        <div class="zoom"><button type="button" id="out" aria-label="Zoom out">−</button><span id="level" aria-live="polite">100%</span><button type="button" id="in" aria-label="Zoom in">+</button><button type="button" id="fit">Fit</button><button type="button" id="full">Full screen</button></div></div>
+      <div id="map" class="map" tabindex="0" aria-label="Map of the code. The same links are listed under each function."></div>
+      <p class="key"><span class="k leads"></span>issue mentions these words <span class="k sure"></span>calls <span class="k unsure"></span>probably calls</p>
     </section>
+    <section class="list"><h2>Look here first</h2><ol id="hits"></ol></section>
     <section id="code" class="code" aria-live="polite"></section>
   </div>
 </main>
